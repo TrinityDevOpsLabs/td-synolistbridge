@@ -131,8 +131,8 @@ class CategoryRules:
         self.builtin_matches = builtin_matches
         self.category_system_ids = category_system_ids
 
-    def add(self, name, assignments=None, category=None):
-        item_id = uuid.uuid4().hex
+    def add(self, name, assignments=None, category=None, *, item_id=None):
+        item_id = item_id or uuid.uuid4().hex
         item = (field(1, item_id) + field(3, self.list_id) + field(4, name)
                 + field(12, self.client.user_id()))
         # Match the web client: omit explicit default fields and retain legacy

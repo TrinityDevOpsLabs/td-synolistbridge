@@ -45,9 +45,15 @@ class State:
             self.db.close()
             raise ValueError("Data directory belongs to another account/list route; use a new directory")
         with self.db:
+            if "attempts" not in {column["name"] for column in self.db.execute("PRAGMA table_info(transfers)")}:
+                self.db.execute("ALTER TABLE transfers ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
             self.db.execute("INSERT OR IGNORE INTO metadata VALUES ('route', ?)", (encoded,))
             # A previous process may have died after the remote write succeeded.
-            self.db.execute("UPDATE transfers SET status='review' WHERE status='sending'")
+            self.db.execute("""
+                UPDATE transfers
+                SET status=CASE WHEN attempts=1 AND destination_id IS NOT NULL THEN 'pending' ELSE 'review' END
+                WHERE status='sending'
+            """)
 
     def load_categories(self):
         row = self.db.execute("SELECT refreshed, payload FROM category_cache WHERE id=1").fetchone()
@@ -66,10 +72,13 @@ class State:
             self.db.execute("INSERT OR IGNORE INTO transfers (id,text,status) VALUES (?,?,'pending')",
                             (item_id, text))
 
-    def prepare(self, item_id, text):
+    def prepare(self, item_id, text, destination_id=None):
         with self.db:
-            self.db.execute("UPDATE transfers SET text=?, status='sending', updated=CURRENT_TIMESTAMP WHERE id=?",
-                            (text, item_id))
+            self.db.execute("""
+                UPDATE transfers SET text=?, status='sending', destination_id=?,
+                                     attempts=attempts+1, updated=CURRENT_TIMESTAMP
+                WHERE id=?
+            """, (text, destination_id, item_id))
 
     def set(self, item_id, status, destination_id=None):
         with self.db:
@@ -85,7 +94,14 @@ class State:
         row = self.get(item_id)
         if row is None or row["status"] != "review":
             raise ValueError("Only a transfer in review can be resolved")
-        self.set(item_id, {"delivered": "delivered", "retry": "pending", "skip": "done"}[decision])
+        if decision == "retry":
+            with self.db:
+                self.db.execute("""
+                    UPDATE transfers SET status='pending', attempts=0, destination_id=NULL,
+                                         updated=CURRENT_TIMESTAMP WHERE id=?
+                """, (item_id,))
+        else:
+            self.set(item_id, {"delivered": "delivered", "skip": "done"}[decision])
 
     def close(self):
         self.db.close()

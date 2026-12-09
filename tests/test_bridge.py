@@ -28,17 +28,26 @@ class Destination:
     def __init__(self):
         self.sent = []
         self.fail_add = False
+        self.accept_before_failure = False
+        self.item_ids = set()
+        self.attempted_ids = []
         self.fail_validation = False
 
     def validate(self):
         if self.fail_validation:
             raise RuntimeError("AnyList unavailable")
 
-    def add(self, text):
+    def contains(self, item_id):
+        return item_id in self.item_ids
+
+    def add(self, text, *, item_id):
         self.sent.append(text)
+        self.attempted_ids.append(item_id)
+        if not self.fail_add or self.accept_before_failure:
+            self.item_ids.add(item_id)
         if self.fail_add:
             raise TimeoutError("Response lost after server accepted the item")
-        return str(len(self.sent))
+        return item_id
 
 
 class BridgeTests(unittest.TestCase):
@@ -126,16 +135,23 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("a", self.source.current)
         self.assertEqual(self.state.get("a")["status"], "done")
 
-    def test_uncertain_delivery_requires_review(self):
+    def test_uncertain_delivery_retries_on_next_poll_after_restart(self):
         self.destination.fail_add = True
-        self.assertEqual(self.bridge.poll(), 1)
-        self.restart()
-        self.destination.fail_add = False
-        self.assertEqual(self.bridge.poll(), 1)
+        self.assertEqual(self.bridge.poll(), 0)
         self.assertFalse(self.source.current["a"].checked)
         self.assertEqual(self.destination.sent, ["milk"])
-        self.state.resolve("a", "delivered")
-        self.bridge.poll()
+        self.restart()
+        self.destination.fail_add = False
+        self.assertEqual(self.bridge.poll(), 0)
+        self.assertEqual(self.destination.sent, ["milk", "milk"])
+        self.assertEqual(len(set(self.destination.attempted_ids)), 1)
+        self.assertTrue(self.source.current["a"].checked)
+
+    def test_retry_poll_confirms_accepted_item_without_resending(self):
+        self.destination.fail_add = True
+        self.destination.accept_before_failure = True
+        self.assertEqual(self.bridge.poll(), 0)
+        self.assertEqual(self.bridge.poll(), 0)
         self.assertEqual(self.destination.sent, ["milk"])
         self.assertTrue(self.source.current["a"].checked)
 
@@ -148,11 +164,14 @@ class BridgeTests(unittest.TestCase):
 
     def test_operator_retry_is_explicit(self):
         self.destination.fail_add = True
-        self.bridge.poll()
+        self.assertEqual(self.bridge.poll(), 0)
+        self.assertEqual(self.bridge.poll(), 1)
+        self.assertEqual(self.bridge.poll(), 1)
+        self.assertFalse(self.source.current["a"].checked)
         self.state.resolve("a", "retry")
         self.destination.fail_add = False
         self.bridge.poll()
-        self.assertEqual(self.destination.sent, ["milk", "milk"])
+        self.assertEqual(self.destination.sent, ["milk", "milk", "milk"])
 
     def test_checklist_edits_after_delivery_do_not_get_completed(self):
         self.source.fail_completion = True

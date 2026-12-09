@@ -133,6 +133,18 @@ class CategorizationTests(unittest.TestCase):
         destination.client.add_item_with_details.return_value = SimpleNamespace(id="categorized")
         return destination
 
+    def test_retry_lookup_reuses_validation_read(self):
+        destination = self.destination(items=[SimpleNamespace(id="existing")])
+        destination.category_matching = False
+
+        destination.validate()
+        self.assertTrue(destination.contains("existing"))
+        self.assertFalse(destination.contains("missing"))
+
+        destination.client.get_list_by_id.assert_called_once_with("destination")
+        destination.client.get_favourites.assert_not_called()
+        destination.category_rules.refresh.assert_not_called()
+
     def test_selected_list_overrides_favourite_and_includes_checked_items(self):
         destination = self.destination(
             items=[SimpleNamespace(name="Milk", category="Custom Dairy", is_checked=True)],

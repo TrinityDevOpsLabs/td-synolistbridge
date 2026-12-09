@@ -21,9 +21,12 @@ without sending another AnyList item. Network failures before a send are
 retried on the polling interval. Account/list selection is bound to the data
 directory: use a new directory if changing accounts or list IDs.
 
-An error during an AnyList add, or a crash after starting the add, can leave
-its outcome unknown. That item enters **review** and is not automatically
-resent or checked. Other items can still transfer. An edit to the source
+An error during the first AnyList add, or a crash after starting it, can leave
+its outcome unknown. On the next poll, the bridge checks the saved item ID
+against the list data it already fetched for validation. If the item is there,
+the bridge completes the Keep item. If the item is absent, the bridge makes one
+more add attempt using the same item ID. If that attempt is also uncertain, the
+item enters **review** and stays unchecked in Keep. Other items can still transfer. An edit to the source
 text after delivery also requires review. Health becomes unhealthy while
 reviews are pending or successful polls stop; Docker does not automatically
 restart containers solely because a health check fails.
