@@ -67,6 +67,7 @@ class AnyListDestination:
             config.anylist_email, read_secret(config.anylist_password_file))
         self.list_id = config.anylist_list_id
         self.categories = {}
+        self.shopping = None
         from .anylist_categories import CategoryRules
         self.category_rules = CategoryRules(self.client, self.list_id)
         self.state = state
@@ -92,6 +93,7 @@ class AnyListDestination:
 
     def validate(self):
         shopping = self.client.get_list_by_id(self.list_id)
+        self.shopping = shopping
         if not self.category_matching:
             self.categories = {}
             return
@@ -124,14 +126,18 @@ class AnyListDestination:
         self.cache_loaded = True
         self.next_refresh = now + self.refresh_seconds
 
-    def add(self, text):
+    def contains(self, item_id):
+        return any(item.id == item_id for item in self.shopping.items)
+
+    def add(self, text, *, item_id=None):
+        item_options = {"item_id": item_id} if item_id is not None else {}
         assignments = self.category_rules.matches.get(self.category_key(text)) if self.category_matching else None
         if assignments:
-            return self.category_rules.add(text, assignments)
+            return self.category_rules.add(text, assignments, **item_options)
         category = self.categories.get(self.category_key(text)) if self.category_matching else None
         if category:
-            return self.category_rules.add(text, category=category)
+            return self.category_rules.add(text, category=category, **item_options)
         builtin = self.category_rules.builtin_matches.get(self.category_key(text)) if self.category_matching else None
         if builtin:
-            return self.category_rules.add(text, builtin)
-        return self.category_rules.add(text)
+            return self.category_rules.add(text, builtin, **item_options)
+        return self.category_rules.add(text, **item_options)

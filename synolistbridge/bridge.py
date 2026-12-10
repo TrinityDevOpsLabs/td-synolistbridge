@@ -1,6 +1,7 @@
 # Copyright 2026 Trinity DevOps LLC
 # SPDX-License-Identifier: Apache-2.0
 import logging
+from uuid import uuid4
 
 LOG = logging.getLogger("synolistbridge")
 
@@ -31,13 +32,26 @@ class Bridge:
                         self.destination = self.destination_factory()
                     self.destination.validate()
                     destination_validated = True
-                self.state.prepare(row["id"], item.text)
-                try:
-                    destination_id = self.destination.add(item.text)
-                except Exception:
+                retrying = row["attempts"] > 0
+                destination_id = row["destination_id"] or uuid4().hex
+                already_delivered = retrying and self.destination.contains(destination_id)
+                if retrying and not already_delivered and item.text != row["text"]:
                     self.state.set(row["id"], "review")
-                    LOG.warning("Transfer %s needs review after an uncertain AnyList response", row["id"])
+                    LOG.warning("Transfer %s needs review because its source text changed", row["id"])
                     continue
+                if not already_delivered:
+                    self.state.prepare(row["id"], item.text, destination_id)
+                    try:
+                        destination_id = self.destination.add(item.text, item_id=destination_id)
+                    except Exception:
+                        if retrying:
+                            self.state.set(row["id"], "review")
+                            LOG.warning("Transfer %s needs review after an uncertain AnyList retry", row["id"])
+                        else:
+                            self.state.set(row["id"], "pending")
+                            LOG.warning("Transfer %s will retry on the next poll after an uncertain AnyList response",
+                                        row["id"])
+                        continue
                 # If this local commit fails, the durable 'sending' record stops replay.
                 self.state.set(row["id"], "delivered", destination_id)
                 row = self.state.get(row["id"])
